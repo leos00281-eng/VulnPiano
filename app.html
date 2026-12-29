@@ -242,7 +242,10 @@ function parseScriptToEvents(text){
     }else if((m=line.match(/^rest\(([\d.]+)/))){
       const dur=Math.max(0.02,+m[1]);
       if(pendingKeys){
-        const midiNotes=pendingKeys.map(k=>36+Math.max(0,KEYS.indexOf(k)));
+        const midiNotes=pendingKeys
+          .map(k=>KEYS.indexOf(k))
+          .filter(idx=>idx>=0)
+          .map(idx=>36+idx);
         events.push({beat:curBeat,durBeats:Math.min(dur,1.5),midiNotes,keys:pendingKeys,isDrum:false});
         pendingKeys=null;
       }
@@ -260,51 +263,64 @@ let toastTimer;
 function toast(t){$("toast").textContent=t;$("toast").classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>$("toast").classList.remove("show"),2300)}
 
 /* ---- audio preview (Web Audio) ---- */
-let audioCtx=null,playRaf=0,playStart=0,playing=false,scheduledTimers=[];
-function ensureAudio(){
+let audioCtx=null,playRaf=0,playStart=0,playing=false;
+
+async function ensureAudio(){
   if(!audioCtx)audioCtx=new (window.AudioContext||window.webkitAudioContext)();
-  if(audioCtx.state==="suspended")audioCtx.resume();
+  if(audioCtx.state==="suspended")await audioCtx.resume();
 }
+
 function stopPreview(){
   playing=false;
   cancelAnimationFrame(playRaf);
-  scheduledTimers.forEach(clearTimeout);
-  scheduledTimers=[];
   $("playBtn").textContent="Preview audio";
   $("progress").style.width="0%";
   draw(0);
 }
+
 function playNote(midi,when,dur,isDrum){
+  if(!audioCtx||!Number.isFinite(midi))return;
   const osc=audioCtx.createOscillator();
   const gain=audioCtx.createGain();
+  const len=Math.max(0.14,Math.min(dur,1.25));
   if(isDrum){
     osc.type="triangle";
-    osc.frequency.setValueAtTime(140,when);
+    osc.frequency.setValueAtTime(150,when);
     osc.frequency.exponentialRampToValueAtTime(42,when+0.09);
-    gain.gain.setValueAtTime(0.18,when);
-    gain.gain.exponentialRampToValueAtTime(0.001,when+0.12);
+    gain.gain.setValueAtTime(0.24,when);
+    gain.gain.exponentialRampToValueAtTime(0.001,when+0.13);
   }else{
-    const freq=440*Math.pow(2,(midi-69)/12);
+    const clamped=Math.max(24,Math.min(108,midi));
+    const freq=440*Math.pow(2,(clamped-69)/12);
     osc.type="triangle";
     osc.frequency.setValueAtTime(freq,when);
     gain.gain.setValueAtTime(0.001,when);
-    gain.gain.linearRampToValueAtTime(0.11,when+0.012);
-    gain.gain.exponentialRampToValueAtTime(0.001,when+Math.max(0.12,Math.min(dur,1.2)));
+    gain.gain.linearRampToValueAtTime(0.22,when+0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001,when+len);
   }
   osc.connect(gain).connect(audioCtx.destination);
   osc.start(when);
-  osc.stop(when+Math.max(0.14,Math.min(dur,1.25)));
+  osc.stop(when+len+0.02);
 }
-function togglePreview(){
-  if(!current)return;
+
+async function togglePreview(){
+  if(!current||!current.events.length)return;
   if(playing){stopPreview();return}
-  ensureAudio();
+  $("playBtn").disabled=true;
+  try{
+    await ensureAudio();
+  }catch(e){
+    $("playBtn").disabled=false;
+    toast("Audio blocked by browser");
+    return;
+  }
+  $("playBtn").disabled=false;
   playing=true;
   $("playBtn").textContent="Stop preview";
   const bpm=Math.min(320,Math.max(30,+$("bpm").value||current.bpm||120));
   const secPerBeat=60/bpm;
-  const totalSec=current.totalBeats*secPerBeat;
-  const startCtx=audioCtx.currentTime+0.04;
+  const totalSec=Math.max(0.1,current.totalBeats*secPerBeat);
+  const startCtx=audioCtx.currentTime+0.06;
   playStart=performance.now();
 
   const horizonSec=Math.min(totalSec,180);
@@ -313,7 +329,8 @@ function togglePreview(){
     if(t>horizonSec)break;
     const when=startCtx+t;
     const dur=ev.durBeats*secPerBeat;
-    for(const m of ev.midiNotes.slice(0,6))playNote(m,when,dur,ev.isDrum);
+    const notes=(ev.midiNotes||[]).filter(Number.isFinite).slice(0,6);
+    for(const m of notes)playNote(m,when,dur,ev.isDrum);
   }
 
   function tick(now){
@@ -463,10 +480,7 @@ function draw(playhead=0){
 window.addEventListener("resize",()=>{if(!$("convert").hidden&&current)draw(0)});
 
 $("file").onchange=e=>{load(e.target.files[0]);e.target.value=""};
-$("drums").onchange=()=>{if(parsedMidi)loadDrumsChange()};
-async function loadDrumsChange(){
-  toast("Tip: re-drop the MIDI file to toggle drum tracks");
-}
+$("drums").onchange=()=>{if(parsedMidi)toast("Tip: re-drop the MIDI file to toggle drum tracks")};
 $("transpose").onchange=$("bpm").onchange=rebuildFromControls;
 $("resetBpm").onclick=()=>{
   if(!parsedMidi)return toast("No MIDI loaded");

@@ -40,15 +40,14 @@ header h2{font-size:clamp(18px,4vw,24px)}
 #drop{display:grid;gap:8px;text-align:center;border:2px dashed rgba(150,120,255,.5);cursor:pointer;padding:clamp(20px,5vw,32px) 16px;transition:transform .2s,border-color .2s}
 #drop:hover,#drop.over{border-color:#4fd1ff;transform:scale(1.01)}
 .controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
-.row2{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
 .row3{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
 .stack{display:grid;gap:10px}
 .roll-wrap{position:relative;width:100%;height:clamp(130px,24vw,190px);border-radius:12px;overflow:hidden;background:#10101e;border:1px solid var(--line)}
 canvas{display:block;width:100%;height:100%}
-.kb{display:flex;position:relative;height:68px;background:#0d0d19;border:1px solid var(--line);border-radius:12px;overflow:hidden;user-select:none}
-.wk{flex:1;height:100%;background:#e9e9f6;border-right:1px solid #1b1b2e;position:relative;z-index:1;transition:background .06s}
+.kb{display:flex;position:relative;height:74px;background:#0d0d19;border:1px solid var(--line);border-radius:12px;overflow:hidden;user-select:none;touch-action:manipulation}
+.wk{flex:1;height:100%;background:#f0f0fa;border-right:1px solid #1b1b2e;position:relative;z-index:1;cursor:pointer;transition:background .06s}
 .wk.active{background:#7fd8ff}
-.bk{position:absolute;top:0;height:60%;background:#18182b;border:1px solid #090912;border-radius:0 0 6px 6px;z-index:2;pointer-events:none;transition:background .06s}
+.bk{position:absolute;top:0;height:60%;background:#18182b;border:1px solid #090912;border-radius:0 0 6px 6px;z-index:2;cursor:pointer;transition:background .06s}
 .bk.active{background:#ff7ac6}
 textarea{height:170px;font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre;resize:vertical}
 .song{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--row);border-radius:12px;padding:10px 12px;animation:rise .3s ease both}
@@ -64,7 +63,7 @@ nav button{flex:1;background:none;color:var(--muted)}
 nav button.on{color:#0d0d18;background:var(--grad);background-size:300% 100%}
 #toast{position:fixed;top:calc(12px + env(safe-area-inset-top));left:50%;transform:translate(-50%,-120px);background:#2c2c4c;border:1px solid var(--line);border-radius:12px;padding:10px 18px;transition:transform .3s cubic-bezier(.2,1.4,.4,1);z-index:10;max-width:min(92vw,520px);text-align:center}
 #toast.show{transform:translate(-50%,0)}
-@media(max-width:460px){.stats{gap:7px}.stat{padding:12px 4px}.kb{height:56px}}
+@media(max-width:460px){.stats{gap:7px}.stat{padding:12px 4px}.kb{height:60px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -98,7 +97,7 @@ nav button.on{color:#0d0d18;background:var(--grad);background-size:300% 100%}
     <label class="card" id="drop">
       <div class="eq"><i class="grad"></i><i class="grad"></i><i class="grad"></i><i class="grad"></i><i class="grad"></i></div>
       <b style="color:var(--text)">Tap or drop a MIDI file</b>
-      <span>Parses locally in your browser • Multi-harmonic Web Audio piano</span>
+      <span>Parses locally • Real Salamander Grand Piano samples</span>
       <input type="file" id="file" accept=".mid,.midi,audio/midi" hidden>
     </label>
 
@@ -116,8 +115,11 @@ nav button.on{color:#0d0d18;background:var(--grad);background-size:300% 100%}
       </div>
       <div class="row3">
         <button class="ghost" id="resetBpm" type="button">Reset BPM</button>
-        <button class="ghost" id="testTone" type="button">Test piano C4</button>
+        <button class="ghost" id="testTone" type="button">Load Grand Piano</button>
         <button class="main grad" id="playBtn" type="button" disabled>Preview audio</button>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <span class="badge" id="pianoStatus">Piano samples: tap "Load Grand Piano" or Preview</span>
       </div>
       <div class="meter"><i id="progress"></i></div>
     </div>
@@ -128,7 +130,7 @@ nav button.on{color:#0d0d18;background:var(--grad);background-size:300% 100%}
         <span class="badge" id="clockReadout">0:00 / 0:00</span>
       </div>
       <div class="roll-wrap"><canvas id="roll"></canvas></div>
-      <div class="kb" id="keyboard" aria-hidden="true"></div>
+      <div class="kb" id="keyboard" aria-label="Playable preview keyboard"></div>
       <label>File name<input id="name"></label>
       <div class="row3">
         <button class="main grad" id="save" type="button">Download .lua</button>
@@ -267,54 +269,24 @@ const $=id=>document.getElementById(id);
 const read=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
 const write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}};
 let toastTimer;
-function toast(t){$("toast").textContent=t;$("toast").classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>$("toast").classList.remove("show"),2300)}
+function toast(t){$("toast").textContent=t;$("toast").classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>$("toast").classList.remove("show"),2400)}
 
-/* ---- keyboard visual (MIDI 48..84, C3..C6) ---- */
-const keyEls=new Map();
-(function buildKeyboard(){
-  const kb=$("keyboard");
-  const start=48,end=84;
-  const blackSet=new Set([1,3,6,8,10]);
-  const whites=[];
-  for(let m=start;m<=end;m++)if(!blackSet.has(m%12))whites.push(m);
-  const wPct=100/whites.length;
-  for(const m of whites){
-    const el=document.createElement("div");
-    el.className="wk";
-    kb.append(el);
-    keyEls.set(m,el);
-  }
-  let whiteIdx=0;
-  for(let m=start;m<=end;m++){
-    if(!blackSet.has(m%12)){whiteIdx++;continue}
-    const el=document.createElement("div");
-    el.className="bk";
-    el.style.width=(wPct*0.64)+"%";
-    el.style.left=((whiteIdx-0.32)*wPct)+"%";
-    kb.append(el);
-    keyEls.set(m,el);
-  }
-})();
-function flashKey(midi,ms=160){
-  const clamped=Math.max(48,Math.min(84,midi));
-  const el=keyEls.get(clamped);
-  if(!el)return;
-  el.classList.add("active");
-  clearTimeout(el._t);
-  el._t=setTimeout(()=>el.classList.remove("active"),ms);
-}
+/* ---- real acoustic piano sampler (Salamander Grand Piano MP3s) ---- */
+const SAMPLE_BASE="https://tonejs.github.io/audio/salamander/";
+const SAMPLE_NOTES=[
+  [21,"A0.mp3"],[24,"C1.mp3"],[27,"Ds1.mp3"],[30,"Fs1.mp3"],
+  [33,"A1.mp3"],[36,"C2.mp3"],[39,"Ds2.mp3"],[42,"Fs2.mp3"],
+  [45,"A2.mp3"],[48,"C3.mp3"],[51,"Ds3.mp3"],[54,"Fs3.mp3"],
+  [57,"A3.mp3"],[60,"C4.mp3"],[63,"Ds4.mp3"],[66,"Fs4.mp3"],
+  [69,"A4.mp3"],[72,"C5.mp3"],[75,"Ds5.mp3"],[78,"Fs5.mp3"],
+  [81,"A5.mp3"],[84,"C6.mp3"],[87,"Ds6.mp3"],[90,"Fs6.mp3"],
+  [93,"A6.mp3"],[96,"C7.mp3"],[99,"Ds7.mp3"],[102,"Fs7.mp3"],[105,"A7.mp3"]
+];
+const sampleBuffers=new Map(); // midi -> AudioBuffer
+let samplesLoaded=false,loadingSamples=null;
 
-/* ---- audio preview (Web Audio, multi-harmonic piano synth) ---- */
-let audioCtx=null,masterBus=null,noiseBuf=null;
+let audioCtx=null,masterBus=null;
 let playRaf=0,playStart=0,playing=false,nextEventIdx=0;
-
-function makeNoiseBuffer(ctx){
-  const len=ctx.sampleRate*0.12;
-  const buf=ctx.createBuffer(1,len,ctx.sampleRate);
-  const data=buf.getChannelData(0);
-  for(let i=0;i<len;i++)data[i]=(Math.random()*2-1)*Math.exp(-i/(ctx.sampleRate*0.012));
-  return buf;
-}
 
 async function ensureAudio(){
   const Ctx=window.AudioContext||window.webkitAudioContext;
@@ -322,85 +294,94 @@ async function ensureAudio(){
   if(!audioCtx||audioCtx.state==="closed"){
     audioCtx=new Ctx();
     const comp=audioCtx.createDynamicsCompressor();
-    comp.threshold.value=-14;
+    comp.threshold.value=-12;
     comp.knee.value=18;
-    comp.ratio.value=4;
+    comp.ratio.value=3.5;
     masterBus=audioCtx.createGain();
-    masterBus.gain.value=0.85;
+    masterBus.gain.value=0.9;
     masterBus.connect(comp);
     comp.connect(audioCtx.destination);
-    noiseBuf=makeNoiseBuffer(audioCtx);
   }
   if(audioCtx.state==="suspended")await audioCtx.resume();
   return audioCtx;
 }
 
+async function loadGrandPiano(){
+  if(samplesLoaded)return true;
+  if(loadingSamples)return loadingSamples;
+  loadingSamples=(async()=>{
+    const ctx=await ensureAudio();
+    let done=0;
+    $("pianoStatus").textContent=`Loading real grand piano samples (0/${SAMPLE_NOTES.length})...`;
+    await Promise.all(SAMPLE_NOTES.map(async([midi,file])=>{
+      try{
+        const res=await fetch(SAMPLE_BASE+file);
+        if(!res.ok)throw Error(res.status);
+        const arr=await res.arrayBuffer();
+        const buf=await ctx.decodeAudioData(arr);
+        sampleBuffers.set(midi,buf);
+      }catch(e){
+        // individual note fallback handled by nearest sample
+      }finally{
+        done++;
+        $("pianoStatus").textContent=`Loading real grand piano samples (${done}/${SAMPLE_NOTES.length})...`;
+      }
+    }));
+    samplesLoaded=sampleBuffers.size>0;
+    $("pianoStatus").textContent=samplesLoaded
+      ? `Real Grand Piano ready (${sampleBuffers.size} keys loaded)`
+      : "Could not reach piano sample CDN — using fallback synth";
+    loadingSamples=null;
+    return samplesLoaded;
+  })();
+  return loadingSamples;
+}
+
+function getNearestSample(midi){
+  let bestMidi=null,bestDiff=Infinity;
+  for(const m of sampleBuffers.keys()){
+    const d=Math.abs(m-midi);
+    if(d<bestDiff){bestDiff=d;bestMidi=m}
+  }
+  if(bestMidi===null)return null;
+  return{buffer:sampleBuffers.get(bestMidi),semitones:midi-bestMidi};
+}
+
 function playPianoNote(midi,when,dur){
   if(!audioCtx||!masterBus||!Number.isFinite(midi))return;
-  const clamped=Math.max(24,Math.min(108,midi));
-  const freq=440*Math.pow(2,(clamped-69)/12);
-  const len=Math.max(0.22,Math.min(dur*1.6,2.2));
-  const highFactor=Math.max(0.25,1-(clamped-48)/72);
+  const clamped=Math.max(21,Math.min(108,Math.round(midi)));
+  const hit=getNearestSample(clamped);
 
-  // Low-pass filter simulates felt hammer brightness decaying over time
-  const filter=audioCtx.createBiquadFilter();
-  filter.type="lowpass";
-  filter.frequency.setValueAtTime(Math.min(8500,freq*5.5),when);
-  filter.frequency.exponentialRampToValueAtTime(Math.max(280,freq*1.25),when+len*0.85);
-  filter.Q.value=0.7;
-
-  const env=audioCtx.createGain();
-  env.gain.setValueAtTime(0.0001,when);
-  env.gain.linearRampToValueAtTime(0.22*highFactor,when+0.008);
-  env.gain.exponentialRampToValueAtTime(0.06*highFactor,when+Math.min(0.25,len*0.35));
-  env.gain.exponentialRampToValueAtTime(0.0001,when+len);
-
-  filter.connect(env);
-  env.connect(masterBus);
-
-  // Partials: 1x (triangle/sine), 2x (octave), 3x (fifth shimmer), detuned chorus
-  const partials=[
-    {mult:1,type:"triangle",amp:0.75},
-    {mult:1.0018,type:"sine",amp:0.25},
-    {mult:2,type:"sine",amp:0.22*highFactor},
-    {mult:3,type:"sine",amp:0.08*highFactor}
-  ];
-  const oscs=[];
-  for(const p of partials){
-    const f=freq*p.mult;
-    if(f>audioCtx.sampleRate*0.45)continue;
-    const osc=audioCtx.createOscillator();
-    const pg=audioCtx.createGain();
-    osc.type=p.type;
-    osc.frequency.setValueAtTime(f,when);
-    pg.gain.value=p.amp;
-    osc.connect(pg).connect(filter);
-    osc.start(when);
-    osc.stop(when+len+0.04);
-    oscs.push(osc);
-  }
-
-  // Short hammer-felt transient
-  if(noiseBuf){
+  if(hit){
     const src=audioCtx.createBufferSource();
-    src.buffer=noiseBuf;
-    const hp=audioCtx.createBiquadFilter();
-    hp.type="bandpass";
-    hp.frequency.value=Math.min(4500,freq*3.5);
-    hp.Q.value=1.2;
-    const ng=audioCtx.createGain();
-    ng.gain.setValueAtTime(0.07*highFactor,when);
-    ng.gain.exponentialRampToValueAtTime(0.0001,when+0.025);
-    src.connect(hp).connect(ng).connect(masterBus);
+    src.buffer=hit.buffer;
+    src.playbackRate.value=Math.pow(2,hit.semitones/12);
+    const g=audioCtx.createGain();
+    const len=Math.max(0.35,Math.min(dur*2.2,3.8));
+    g.gain.setValueAtTime(0.001,when);
+    g.gain.linearRampToValueAtTime(0.95,when+0.004);
+    g.gain.setValueAtTime(0.9,when+Math.max(0.05,len*0.45));
+    g.gain.exponentialRampToValueAtTime(0.0001,when+len);
+    src.connect(g).connect(masterBus);
+    src.onended=()=>{src.disconnect();g.disconnect()};
     src.start(when);
-    src.stop(when+0.035);
+    src.stop(when+len+0.05);
+    return;
   }
 
-  if(oscs[0])oscs[0].onended=()=>{
-    for(const o of oscs)o.disconnect();
-    filter.disconnect();
-    env.disconnect();
-  };
+  // Offline fallback oscillator if samples failed to load
+  const osc=audioCtx.createOscillator();
+  const g=audioCtx.createGain();
+  const len=Math.max(0.18,Math.min(dur*1.2,1.2));
+  osc.type="triangle";
+  osc.frequency.setValueAtTime(440*Math.pow(2,(clamped-69)/12),when);
+  g.gain.setValueAtTime(0.001,when);
+  g.gain.linearRampToValueAtTime(0.18,when+0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001,when+len);
+  osc.connect(g).connect(masterBus);
+  osc.onended=()=>{osc.disconnect();g.disconnect()};
+  osc.start(when);
+  osc.stop(when+len+0.02);
 }
 
 function playDrumHit(when){
@@ -418,14 +399,62 @@ function playDrumHit(when){
   osc.stop(when+0.16);
 }
 
+/* ---- interactive keyboard (MIDI 48..84, C3..C6) ---- */
+const keyEls=new Map();
+(function buildKeyboard(){
+  const kb=$("keyboard");
+  const start=48,end=84;
+  const blackSet=new Set([1,3,6,8,10]);
+  const whites=[];
+  for(let m=start;m<=end;m++)if(!blackSet.has(m%12))whites.push(m);
+  const wPct=100/whites.length;
+  const tapNote=async m=>{
+    const ctx=await ensureAudio();
+    await loadGrandPiano();
+    playPianoNote(m,ctx.currentTime,1.1);
+    flashKey(m,280);
+  };
+  for(const m of whites){
+    const el=document.createElement("div");
+    el.className="wk";
+    el.onpointerdown=()=>tapNote(m);
+    kb.append(el);
+    keyEls.set(m,el);
+  }
+  let whiteIdx=0;
+  for(let m=start;m<=end;m++){
+    if(!blackSet.has(m%12)){whiteIdx++;continue}
+    const el=document.createElement("div");
+    el.className="bk";
+    el.style.width=(wPct*0.64)+"%";
+    el.style.left=((whiteIdx-0.32)*wPct)+"%";
+    el.onpointerdown=e=>{e.stopPropagation();tapNote(m)};
+    kb.append(el);
+    keyEls.set(m,el);
+  }
+})();
+function flashKey(midi,ms=160){
+  const clamped=Math.max(48,Math.min(84,midi));
+  const el=keyEls.get(clamped);
+  if(!el)return;
+  el.classList.add("active");
+  clearTimeout(el._t);
+  el._t=setTimeout(()=>el.classList.remove("active"),ms);
+}
+
 async function testBeep(){
   try{
+    $("testTone").disabled=true;
     const ctx=await ensureAudio();
-    playPianoNote(60,ctx.currentTime+0.02,0.9);
-    flashKey(60,420);
-    toast(`Piano C4 (${ctx.state})`);
+    const ok=await loadGrandPiano();
+    playPianoNote(60,ctx.currentTime+0.02,1.6);
+    flashKey(60,550);
+    toast(ok?"Real Grand Piano C4":"Using fallback synth C4");
   }catch(e){
     toast("Audio error: "+e.message);
+  }finally{
+    $("testTone").disabled=false;
+    $("testTone").textContent="Test Grand C4";
   }
 }
 
@@ -445,7 +474,12 @@ async function togglePreview(){
   let ctx;
   try{
     ctx=await ensureAudio();
+    if(!samplesLoaded){
+      $("playBtn").textContent="Loading piano...";
+      await loadGrandPiano();
+    }
   }catch(e){
+    $("playBtn").textContent="Preview audio";
     return toast("Audio blocked: "+e.message);
   }
   playing=true;
@@ -473,14 +507,14 @@ async function togglePreview(){
       const when=startCtx+t;
       if(when>=ctx.currentTime-0.02){
         const dur=ev.durBeats*secPerBeat;
-        const notes=(ev.midiNotes||[]).filter(Number.isFinite).slice(0,5);
+        const notes=(ev.midiNotes||[]).filter(Number.isFinite).slice(0,6);
         if(ev.isDrum){
           playDrumHit(Math.max(when,ctx.currentTime));
         }else{
           for(const m of notes){
             playPianoNote(m,Math.max(when,ctx.currentTime),dur);
             const delayMs=Math.max(0,(when-ctx.currentTime)*1000);
-            setTimeout(()=>flashKey(m,Math.min(260,dur*1000)),delayMs);
+            setTimeout(()=>flashKey(m,Math.min(280,dur*1000)),delayMs);
           }
         }
       }

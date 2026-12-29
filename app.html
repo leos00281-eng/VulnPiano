@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VulnPiano Studio</title>
+<style>
+:root{--bg:#0b0b14;--card:rgba(28,28,46,.72);--row:#242440;--line:rgba(255,255,255,.08);--text:#f3f3fc;--muted:#9c9cbc;--grad:linear-gradient(100deg,#9678ff,#4fd1ff,#ff7ac6,#9678ff)}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--text);font:15px/1.45 system-ui,sans-serif;min-height:100vh;overflow-x:hidden}
+.blob{position:fixed;width:340px;height:340px;border-radius:50%;filter:blur(90px);opacity:.35;z-index:-1;animation:drift 14s ease-in-out infinite alternate}
+.b1{background:#7b5cff;top:-90px;left:-90px}.b2{background:#1fb6ff;bottom:-100px;right:-100px;animation-delay:-5s}.b3{background:#ff4fa8;top:42%;left:55%;opacity:.2;animation-delay:-9s}
+@keyframes drift{to{transform:translate(70px,50px) scale(1.2)}}
+@keyframes rise{from{opacity:0;transform:translateY(18px)}}
+@keyframes flow{to{background-position:300% 0}}
+@keyframes shake{25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
+@keyframes bar{50%{transform:scaleY(.25)}}
+.grad{background:var(--grad);background-size:300% 100%;animation:flow 6s linear infinite}
+.title{-webkit-background-clip:text;background-clip:text;color:transparent}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;backdrop-filter:blur(14px);animation:rise .5s ease both}
+.card:nth-child(2){animation-delay:.08s}.card:nth-child(3){animation-delay:.16s}
+input,select,textarea{width:100%;background:var(--row);color:var(--text);border:1px solid transparent;border-radius:12px;padding:12px;font:inherit;outline:0;transition:border-color .2s,box-shadow .2s}
+input:focus,select:focus,textarea:focus{border-color:#9678ff;box-shadow:0 0 0 3px rgba(150,120,255,.25)}
+button{border:0;border-radius:12px;padding:12px 16px;font:700 14px system-ui,sans-serif;color:var(--text);background:var(--row);cursor:pointer;transition:transform .15s,filter .2s,opacity .2s}
+button:hover{filter:brightness(1.15);transform:translateY(-1px)}button:active{transform:scale(.95)}
+button:disabled{opacity:.35;cursor:default;transform:none}
+button.main{color:#0d0d18}
+label{display:grid;gap:5px;color:var(--muted);font-size:13px}
+.muted{color:var(--muted);font-size:13px}
+.eq{display:flex;gap:4px;align-items:flex-end;height:30px;justify-content:center}
+.eq i{width:5px;height:100%;border-radius:3px;transform-origin:bottom;animation:bar 1s ease-in-out infinite}
+.eq i:nth-child(2){animation-delay:.2s}.eq i:nth-child(3){animation-delay:.4s}.eq i:nth-child(4){animation-delay:.1s}.eq i:nth-child(5){animation-delay:.3s}
+#login{min-height:100vh;display:grid;place-items:center;padding:20px}
+#login form{width:100%;max-width:360px;display:grid;gap:12px;text-align:center}
+#login label{text-align:left}
+#login h1{font-size:28px}
+.shake{animation:shake .25s 2!important}
+.link{background:none;color:var(--muted);text-decoration:underline;padding:4px}
+#app{max-width:720px;margin:auto;padding:18px 14px 90px;display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+header{display:flex;justify-content:space-between;align-items:center;gap:10px}
+header h2{font-size:20px}
+.view{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.stat{text-align:center;padding:14px 6px}
+.stat b{display:block;font-size:24px}
+#drop{display:grid;gap:8px;text-align:center;border:2px dashed rgba(150,120,255,.5);cursor:pointer;padding:28px 16px;transition:transform .2s,border-color .2s}
+#drop:hover,#drop.over{border-color:#4fd1ff;transform:scale(1.01)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stack{display:grid;gap:10px}
+canvas{width:100%;height:140px;border-radius:12px;background:#10101e}
+textarea{height:160px;font:12px/1.4 ui-monospace,monospace;white-space:pre}
+.song{display:flex;gap:8px;align-items:center;background:var(--row);border-radius:12px;padding:10px 12px;animation:rise .35s ease both}
+.song div{flex:1;min-width:0}.song b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.song button{padding:8px 11px;background:#33335a}
+nav{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);display:flex;gap:6px;background:rgba(22,22,38,.92);border:1px solid var(--line);border-radius:18px;padding:6px;width:min(420px,calc(100% - 24px))}
+nav button{flex:1;background:none;color:var(--muted)}
+nav button.on{color:#0d0d18;background:var(--grad);background-size:300% 100%}
+#toast{position:fixed;top:14px;left:50%;transform:translate(-50%,-80px);background:#2c2c4c;border-radius:12px;padding:10px 18px;transition:transform .35s cubic-bezier(.2,1.4,.4,1);z-index:5;max-width:90%}
+#toast.show{transform:translate(-50%,0)}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
+<div id="toast" role="status"></div>
+
+<div id="app">
+<header><div><h2 class="grad title">VulnPiano Studio</h2><p class="muted" id="hello"></p></div><form method="post" action="/logout"><button>Log out</button></form></header>
+
+<div class="view" id="home">
+<div class="stats">
+<div class="card stat"><b id="sSongs">0</b><span class="muted">Songs</span></div>
+<div class="card stat"><b id="sKeys">0</b><span class="muted">Key presses</span></div>
+<div class="card stat"><b id="sTime">0</b><span class="muted">Minutes</span></div>
+</div>
+<div class="card stack"><b>Latest songs</b><div class="stack" id="recent"></div><button class="main grad" data-go="convert">Convert a MIDI</button></div>
+</div>
+
+<div class="view" id="convert" hidden>
+<label class="card" id="drop"><div class="eq"><i class="grad"></i><i class="grad"></i><i class="grad"></i><i class="grad"></i><i class="grad"></i></div><b style="color:var(--text)">Tap or drop a MIDI file</b><span>It stays on your device</span><input type="file" id="file" accept=".mid,.midi,audio/midi" hidden></label>
+<div class="card row2"><label>Transpose<select id="transpose"></select></label><label>Drums<select id="drums"><option value="0">Skip</option><option value="1">Keep</option></select></label></div>
+<div class="card stack" id="result" hidden>
+<b id="summary"></b>
+<canvas id="roll"></canvas>
+<label>File name<input id="name"></label>
+<div class="row2"><button class="main grad" id="save">Download .lua</button><button id="copy">Copy text</button></div>
+<button id="keep">Save to library</button>
+<textarea id="out" readonly></textarea>
+</div>
+</div>
+
+<div class="view" id="library" hidden>
+<input id="search" placeholder="Search your songs...">
+<div class="stack" id="list"></div>
+</div>
+
+<nav><button data-go="home" class="on">Home</button><button data-go="convert">Convert</button><button data-go="library">Library</button></nav>
+</div>
+
+<script>
+const KEYS="1!2@34$5%6^78*9(0qQwWeErtTyYuiIoOpPasSdDfgGhHjJklLzZxcCvVbBnm";
+function midiToScript(d,transpose,keepDrums){
+  let pos=0;
+  const byte=()=>{if(pos>=d.length)throw Error("the file is cut off");return d[pos++]};
+  const num=n=>{let v=0;while(n--)v=v*256+byte();return v};
+  const varlen=()=>{let v=0,b;do{b=byte();v=v*128+b%128}while(b>=128);return v};
+  if(String.fromCharCode(...d.slice(0,4))!=="MThd")throw Error("this is not a MIDI file");
+  pos=4;const headerLength=num(4);num(4);const division=num(2);
+  if(!(division>0&&division<32768))throw Error("unsupported MIDI timing");
+  pos=8+headerLength;
+  const notes=[],tempos=[];
+  while(pos+8<=d.length){
+    const id=String.fromCharCode(...d.slice(pos,pos+4));pos+=4;
+    const length=num(4),finish=pos+length;
+    if(id==="MTrk"){
+      let tick=0,status=0;
+      while(pos<finish&&pos<d.length){
+        tick+=varlen();
+        let b=d[pos];
+        if(b>=128)pos++;else b=status;
+        if(!b)throw Error("damaged track");
+        if(b===255){const kind=byte(),size=varlen();if(kind===81&&size===3)tempos.push({tick,value:num(3)});else pos+=size}
+        else if(b===240||b===247){const size=varlen();pos+=size}
+        else{
+          status=b;const event=b>>4,channel=b&15,first=byte(),second=event!==12&&event!==13?byte():0;
+          if(event===9&&second>0&&(keepDrums||channel!==9))notes.push({tick,pitch:first});
+        }
+      }
+    }
+    pos=finish;
+  }
+  if(!notes.length)throw Error("there are no notes in this MIDI");
+  notes.sort((a,b)=>a.tick-b.tick);tempos.sort((a,b)=>a.tick-b.tick);
+  let ti=0,lastTick=0,lastTime=0,tempo=500000;
+  const seconds=tick=>{
+    while(ti<tempos.length&&tempos[ti].tick<=tick){const t=tempos[ti++];lastTime+=(t.tick-lastTick)*tempo/division/1e6;lastTick=t.tick;tempo=t.value}
+    return lastTime+(tick-lastTick)*tempo/division/1e6;
+  };
+  const bpm=Math.round(6e7/(tempos[0]&&tempos[0].value||500000));
+  const chords=[];
+  for(const n of notes){
+    const time=seconds(n.tick);
+    let p=n.pitch+transpose;
+    while(p<36)p+=12;while(p>96)p-=12;
+    let c=chords[chords.length-1];
+    if(!c||time-c.time>0.03){c={time,keys:new Set()};chords.push(c)}
+    c.keys.add(KEYS[p-36]);
+  }
+  const beat=t=>Math.round((t-chords[0].time)*bpm/60*1000)/1000;
+  const lines=["bpm = "+bpm,"-- converted from MIDI by VulnPiano",""];
+  chords.forEach((c,i)=>{
+    const k=[...c.keys].join("");
+    lines.push('keypress("'+(k.length>1?"["+k+"]":k)+'", x, bpm)');
+    const next=chords[i+1];
+    lines.push("rest("+(next?beat(next.time)-beat(c.time):1).toFixed(3)+", bpm)");
+  });
+  const total=chords[chords.length-1].time-chords[0].time;
+  return{text:lines.join("\n"),bpm,count:chords.length,seconds:total};
+}
+
+const $=id=>document.getElementById(id);
+const read=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}};
+let toastTimer;
+function toast(t){$("toast").textContent=t;$("toast").classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>$("toast").classList.remove("show"),2200)}
+
+/* ---- navigation + library ---- */
+let songs=read("vp_songs",[]);
+function go(view){
+  for(const v of["home","convert","library"])$(v).hidden=v!==view;
+  document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.go===view));
+  render();if(view==="convert"&&current)requestAnimationFrame(draw);scrollTo(0,0);
+}
+document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
+const clock=s=>{s=Math.round(s);return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")};
+function download(filename,text){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text]));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+async function copy(text){try{await navigator.clipboard.writeText(text);toast("Copied")}catch(e){toast("Couldn't copy, use Download")}}
+function row(song,i){
+  const el=document.createElement("div");el.className="song";el.style.animationDelay=Math.min(i,8)*.05+"s";
+  const info=document.createElement("div"),b=document.createElement("b"),s=document.createElement("span");
+  b.textContent=song.name;s.className="muted";s.textContent=`${song.bpm} BPM • ${clock(song.seconds)}`;info.append(b,s);el.append(info);
+  const add=(label,fn)=>{const x=document.createElement("button");x.textContent=label;x.onclick=fn;el.append(x)};
+  add("Get",()=>download(song.name,song.text));add("Copy",()=>copy(song.text));
+  add("✕",()=>{if(confirm("Delete "+song.name+"?")){songs=songs.filter(x=>x!==song);write("vp_songs",songs);render()}});
+  return el;
+}
+function fill(box,items,empty){box.replaceChildren(...items.map(row));if(!items.length){const p=document.createElement("p");p.className="muted";p.textContent=empty;box.append(p)}}
+function countUp(el,to){const from=+el.textContent||0,t0=performance.now();(function step(t){const p=Math.min(1,(t-t0)/600);el.textContent=Math.round(from+(to-from)*p);if(p<1)requestAnimationFrame(step)})(t0)}
+function render(){
+  countUp($("sSongs"),songs.length);countUp($("sKeys"),songs.reduce((a,s)=>a+s.count,0));countUp($("sTime"),songs.reduce((a,s)=>a+s.seconds,0)/60);
+  fill($("recent"),songs.slice(0,3),"No saved songs yet.");
+  const q=$("search").value.toLowerCase();
+  fill($("list"),songs.filter(s=>s.name.toLowerCase().includes(q)),q?"No match.":"Your library is empty.");
+}
+$("search").oninput=render;
+
+/* ---- converter ---- */
+let data=null,current=null;
+for(let i=12;i>=-12;i--)$("transpose").add(new Option(i>0?"+"+i:""+i,i,i===0,i===0));
+function convert(){
+  if(!data)return;
+  try{
+    current=midiToScript(data,+$("transpose").value,$("drums").value==="1");
+    $("out").value=current.text;$("summary").textContent=`${current.count} key presses • ${current.bpm} BPM • ${clock(current.seconds)}`;
+    $("result").hidden=false;draw();
+  }catch(e){current=null;$("result").hidden=true;toast("Could not convert: "+e.message)}
+}
+async function load(file){
+  if(!file)return;
+  data=new Uint8Array(await file.arrayBuffer());
+  $("name").value=file.name.replace(/\.midi?$/i,"")+".lua";convert();
+}
+/* note preview: each dot is a key, left to right in time */
+function draw(){
+  const c=$("roll"),w=c.width=c.clientWidth*2,h=c.height=280,g=c.getContext("2d");
+  if(!current||!w)return;
+  const notes=[];let beat=0;
+  for(const line of current.text.split("\n")){
+    let m;
+    if(m=line.match(/^keypress\("(.*)", x/))for(const k of m[1].replace(/^\[(.*)\]$/,"$1"))notes.push([beat,KEYS.indexOf(k)]);
+    else if(m=line.match(/^rest\(([\d.]+)/))beat+=+m[1];
+  }
+  const t0=performance.now();
+  cancelAnimationFrame(draw.id);
+  let done=0;g.clearRect(0,0,w,h);
+  (function step(t){
+    const upTo=Math.floor(notes.length*Math.min(1,(t-t0)/900));
+    for(;done<upTo;done++){const[b,k]=notes[done];g.fillStyle=`hsl(${200+k*2.5},90%,68%)`;g.fillRect(b/beat*(w-8),h-10-k/60*(h-20),6,6)}
+    if(done<notes.length)draw.id=requestAnimationFrame(step);
+  })(t0);
+}
+$("file").onchange=e=>{load(e.target.files[0]);e.target.value=""};
+$("transpose").onchange=$("drums").onchange=convert;
+const drop=$("drop");
+drop.ondragover=e=>{e.preventDefault();drop.classList.add("over")};
+drop.ondragleave=()=>drop.classList.remove("over");
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove("over");load(e.dataTransfer.files[0])};
+const fileName=()=>{const n=$("name").value.trim()||"song";return /\.lua$/i.test(n)?n:n+".lua"};
+$("save").onclick=()=>download(fileName(),current.text);
+$("copy").onclick=()=>copy(current.text);
+$("keep").onclick=()=>{
+  const name=fileName(),next=[{name,text:current.text,bpm:current.bpm,count:current.count,seconds:current.seconds},...songs.filter(s=>s.name!==name)];
+  if(!write("vp_songs",next))return toast("Couldn't save: browser storage is full or blocked");
+  songs=next;toast("Saved to library");
+};
+
+$("hello").textContent="Welcome back, owner";
+go("home");
+</script>
+</body>
+</html>

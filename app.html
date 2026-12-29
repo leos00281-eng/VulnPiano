@@ -25,6 +25,7 @@ button:hover{filter:brightness(1.15);transform:translateY(-1px)}button:active{tr
 button:disabled{opacity:.35;cursor:default;transform:none}
 button.main{color:#0d0d18}
 button.ghost{background:rgba(255,255,255,.06)}
+button.on{background:linear-gradient(100deg,#9678ff,#4fd1ff);color:#0d0d18}
 label{display:grid;gap:5px;color:var(--muted);font-size:12.5px;min-width:0}
 .muted{color:var(--muted);font-size:13px}
 .eq{display:flex;gap:4px;align-items:flex-end;height:28px;justify-content:center}
@@ -39,7 +40,7 @@ header h2{font-size:clamp(18px,4vw,24px)}
 .stat b{display:block;font-size:clamp(20px,4.5vw,28px)}
 #drop{display:grid;gap:8px;text-align:center;border:2px dashed rgba(150,120,255,.5);cursor:pointer;padding:clamp(20px,5vw,32px) 16px;transition:transform .2s,border-color .2s}
 #drop:hover,#drop.over{border-color:#4fd1ff;transform:scale(1.01)}
-.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;align-items:end}
 .row3{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
 .stack{display:grid;gap:10px}
 .roll-wrap{position:relative;width:100%;height:clamp(130px,24vw,190px);border-radius:12px;overflow:hidden;background:#10101e;border:1px solid var(--line)}
@@ -112,14 +113,17 @@ nav button.on{color:#0d0d18;background:var(--grad);background-size:300% 100%}
         <label>Drums
           <select id="drums"><option value="0">Skip</option><option value="1">Keep</option></select>
         </label>
+        <label>Sustain pedal
+          <button class="on" id="sustainBtn" type="button" aria-pressed="true">Sustain: On</button>
+        </label>
       </div>
       <div class="row3">
         <button class="ghost" id="resetBpm" type="button">Reset BPM</button>
-        <button class="ghost" id="testTone" type="button">Load Grand Piano</button>
+        <button class="ghost" id="testTone" type="button">Test Grand C4</button>
         <button class="main grad" id="playBtn" type="button" disabled>Preview audio</button>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-        <span class="badge" id="pianoStatus">Piano samples: tap "Load Grand Piano" or Preview</span>
+        <span class="badge" id="pianoStatus">Piano samples: tap "Test Grand C4" or Preview</span>
       </div>
       <div class="meter"><i id="progress"></i></div>
     </div>
@@ -282,8 +286,9 @@ const SAMPLE_NOTES=[
   [81,"A5.mp3"],[84,"C6.mp3"],[87,"Ds6.mp3"],[90,"Fs6.mp3"],
   [93,"A6.mp3"],[96,"C7.mp3"],[99,"Ds7.mp3"],[102,"Fs7.mp3"],[105,"A7.mp3"]
 ];
-const sampleBuffers=new Map(); // midi -> AudioBuffer
+const sampleBuffers=new Map();
 let samplesLoaded=false,loadingSamples=null;
+let sustainEnabled=true;
 
 let audioCtx=null,masterBus=null;
 let playRaf=0,playStart=0,playing=false,nextEventIdx=0;
@@ -320,9 +325,7 @@ async function loadGrandPiano(){
         const arr=await res.arrayBuffer();
         const buf=await ctx.decodeAudioData(arr);
         sampleBuffers.set(midi,buf);
-      }catch(e){
-        // individual note fallback handled by nearest sample
-      }finally{
+      }catch(e){}finally{
         done++;
         $("pianoStatus").textContent=`Loading real grand piano samples (${done}/${SAMPLE_NOTES.length})...`;
       }
@@ -351,16 +354,20 @@ function playPianoNote(midi,when,dur){
   if(!audioCtx||!masterBus||!Number.isFinite(midi))return;
   const clamped=Math.max(21,Math.min(108,Math.round(midi)));
   const hit=getNearestSample(clamped);
+  const maxSampleDur=hit?.buffer?.duration||4.5;
+  const len=sustainEnabled
+    ? Math.min(maxSampleDur,Math.max(dur+1.6,2.2))
+    : Math.max(0.16,Math.min(dur*0.75,0.55));
 
   if(hit){
     const src=audioCtx.createBufferSource();
     src.buffer=hit.buffer;
     src.playbackRate.value=Math.pow(2,hit.semitones/12);
     const g=audioCtx.createGain();
-    const len=Math.max(0.35,Math.min(dur*2.2,3.8));
+    const holdAt=Math.max(0.03,Math.min(len*0.45,dur+0.2));
     g.gain.setValueAtTime(0.001,when);
     g.gain.linearRampToValueAtTime(0.95,when+0.004);
-    g.gain.setValueAtTime(0.9,when+Math.max(0.05,len*0.45));
+    g.gain.setValueAtTime(sustainEnabled?0.88:0.72,when+holdAt);
     g.gain.exponentialRampToValueAtTime(0.0001,when+len);
     src.connect(g).connect(masterBus);
     src.onended=()=>{src.disconnect();g.disconnect()};
@@ -369,10 +376,8 @@ function playPianoNote(midi,when,dur){
     return;
   }
 
-  // Offline fallback oscillator if samples failed to load
   const osc=audioCtx.createOscillator();
   const g=audioCtx.createGain();
-  const len=Math.max(0.18,Math.min(dur*1.2,1.2));
   osc.type="triangle";
   osc.frequency.setValueAtTime(440*Math.pow(2,(clamped-69)/12),when);
   g.gain.setValueAtTime(0.001,when);
@@ -411,8 +416,8 @@ const keyEls=new Map();
   const tapNote=async m=>{
     const ctx=await ensureAudio();
     await loadGrandPiano();
-    playPianoNote(m,ctx.currentTime,1.1);
-    flashKey(m,280);
+    playPianoNote(m,ctx.currentTime,sustainEnabled?1.4:0.35);
+    flashKey(m,sustainEnabled?380:160);
   };
   for(const m of whites){
     const el=document.createElement("div");
@@ -442,13 +447,22 @@ function flashKey(midi,ms=160){
   el._t=setTimeout(()=>el.classList.remove("active"),ms);
 }
 
+function setSustain(next){
+  sustainEnabled=Boolean(next);
+  const btn=$("sustainBtn");
+  btn.classList.toggle("on",sustainEnabled);
+  btn.setAttribute("aria-pressed",String(sustainEnabled));
+  btn.textContent=sustainEnabled?"Sustain: On":"Sustain: Off";
+  toast(sustainEnabled?"Sustain pedal On":"Sustain pedal Off");
+}
+
 async function testBeep(){
   try{
     $("testTone").disabled=true;
     const ctx=await ensureAudio();
     const ok=await loadGrandPiano();
-    playPianoNote(60,ctx.currentTime+0.02,1.6);
-    flashKey(60,550);
+    playPianoNote(60,ctx.currentTime+0.02,sustainEnabled?1.8:0.35);
+    flashKey(60,sustainEnabled?550:180);
     toast(ok?"Real Grand Piano C4":"Using fallback synth C4");
   }catch(e){
     toast("Audio error: "+e.message);
@@ -514,7 +528,7 @@ async function togglePreview(){
           for(const m of notes){
             playPianoNote(m,Math.max(when,ctx.currentTime),dur);
             const delayMs=Math.max(0,(when-ctx.currentTime)*1000);
-            setTimeout(()=>flashKey(m,Math.min(280,dur*1000)),delayMs);
+            setTimeout(()=>flashKey(m,Math.min(320,dur*1000+120)),delayMs);
           }
         }
       }
@@ -667,6 +681,7 @@ window.addEventListener("resize",()=>{if(!$("convert").hidden&&current)draw(0)})
 $("file").onchange=e=>{load(e.target.files[0]);e.target.value=""};
 $("drums").onchange=()=>{if(parsedMidi)toast("Tip: re-drop the MIDI file to toggle drum tracks")};
 $("transpose").onchange=$("bpm").onchange=rebuildFromControls;
+$("sustainBtn").onclick=()=>setSustain(!sustainEnabled);
 $("resetBpm").onclick=()=>{
   if(!parsedMidi)return toast("No MIDI loaded");
   $("bpm").value=parsedMidi.detectedBpm;

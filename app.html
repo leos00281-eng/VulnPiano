@@ -263,20 +263,20 @@ const write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}ca
 let toastTimer;
 function toast(t){$("toast").textContent=t;$("toast").classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>$("toast").classList.remove("show"),2300)}
 
-/* ---- audio preview (Web Audio) ---- */
-let audioCtx=null,playRaf=0,playStart=0,playing=false;
+/* ---- audio preview (Web Audio, lookahead scheduler) ---- */
+let audioCtx=null,masterGain=null;
+let playRaf=0,playStart=0,playing=false,nextEventIdx=0;
 
 async function ensureAudio(){
   const Ctx=window.AudioContext||window.webkitAudioContext;
   if(!Ctx)throw Error("Web Audio unsupported");
-  if(!audioCtx)audioCtx=new Ctx();
+  if(!audioCtx||audioCtx.state==="closed"){
+    audioCtx=new Ctx();
+    masterGain=audioCtx.createGain();
+    masterGain.gain.value=0.7;
+    masterGain.connect(audioCtx.destination);
+  }
   if(audioCtx.state==="suspended")await audioCtx.resume();
-  const buf=audioCtx.createBuffer(1,1,audioCtx.sampleRate);
-  const src=audioCtx.createBufferSource();
-  src.buffer=buf;
-  src.connect(audioCtx.destination);
-  src.start(0);
-  if(audioCtx.state!=="running")await audioCtx.resume();
   return audioCtx;
 }
 
@@ -289,11 +289,12 @@ async function testBeep(){
     osc.type="sine";
     osc.frequency.setValueAtTime(440,now);
     gain.gain.setValueAtTime(0.001,now);
-    gain.gain.linearRampToValueAtTime(0.25,now+0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001,now+0.4);
-    osc.connect(gain).connect(ctx.destination);
+    gain.gain.linearRampToValueAtTime(0.28,now+0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001,now+0.35);
+    osc.connect(gain).connect(masterGain);
+    osc.onended=()=>{osc.disconnect();gain.disconnect()};
     osc.start(now);
-    osc.stop(now+0.45);
+    osc.stop(now+0.4);
     toast(`Beep sent (${ctx.state})`);
   }catch(e){
     toast("Audio error: "+e.message);
@@ -309,26 +310,26 @@ function stopPreview(){
 }
 
 function playNote(midi,when,dur,isDrum){
-  if(!audioCtx||!Number.isFinite(midi))return;
+  if(!audioCtx||!masterGain||!Number.isFinite(midi))return;
   const osc=audioCtx.createOscillator();
   const gain=audioCtx.createGain();
-  const len=Math.max(0.14,Math.min(dur,1.25));
+  const len=Math.max(0.09,Math.min(dur,0.85));
   if(isDrum){
     osc.type="triangle";
     osc.frequency.setValueAtTime(150,when);
-    osc.frequency.exponentialRampToValueAtTime(42,when+0.09);
-    gain.gain.setValueAtTime(0.26,when);
-    gain.gain.exponentialRampToValueAtTime(0.001,when+0.13);
+    osc.frequency.exponentialRampToValueAtTime(42,when+0.08);
+    gain.gain.setValueAtTime(0.22,when);
+    gain.gain.exponentialRampToValueAtTime(0.001,when+0.11);
   }else{
     const clamped=Math.max(24,Math.min(108,midi));
-    const freq=440*Math.pow(2,(clamped-69)/12);
     osc.type="triangle";
-    osc.frequency.setValueAtTime(freq,when);
+    osc.frequency.setValueAtTime(440*Math.pow(2,(clamped-69)/12),when);
     gain.gain.setValueAtTime(0.001,when);
-    gain.gain.linearRampToValueAtTime(0.24,when+0.012);
+    gain.gain.linearRampToValueAtTime(0.16,when+0.01);
     gain.gain.exponentialRampToValueAtTime(0.001,when+len);
   }
-  osc.connect(gain).connect(audioCtx.destination);
+  osc.connect(gain).connect(masterGain);
+  osc.onended=()=>{osc.disconnect();gain.disconnect()};
   osc.start(when);
   osc.stop(when+len+0.02);
 }
@@ -338,42 +339,43 @@ async function togglePreview(){
     return toast("No playable events in current song");
   }
   if(playing){stopPreview();return}
-  $("playBtn").disabled=true;
   let ctx;
   try{
     ctx=await ensureAudio();
   }catch(e){
-    $("playBtn").disabled=false;
-    toast("Audio blocked: "+e.message);
-    return;
+    return toast("Audio blocked: "+e.message);
   }
-  $("playBtn").disabled=false;
   playing=true;
+  nextEventIdx=0;
   $("playBtn").textContent="Stop preview";
+
   const bpm=Math.min(320,Math.max(30,+$("bpm").value||current.bpm||120));
   const secPerBeat=60/bpm;
   const totalSec=Math.max(0.1,current.totalBeats*secPerBeat);
-  const startCtx=ctx.currentTime+0.08;
+  const startCtx=ctx.currentTime+0.05;
   playStart=performance.now();
 
-  let scheduled=0;
-  const horizonSec=Math.min(totalSec,180);
-  for(const ev of current.events){
-    const t=ev.beat*secPerBeat;
-    if(t>horizonSec)break;
-    const when=startCtx+t;
-    const dur=ev.durBeats*secPerBeat;
-    const notes=(ev.midiNotes||[]).filter(Number.isFinite).slice(0,6);
-    for(const m of notes){
-      playNote(m,when,dur,ev.isDrum);
-      scheduled++;
-    }
-  }
-  if(!scheduled)toast("Parsed 0 valid notes—check script keys");
+  const LOOKAHEAD=0.25;
+  const events=current.events;
 
   function tick(now){
     if(!playing)return;
     const elapsed=(now-playStart)/1000;
+    const horizon=elapsed+LOOKAHEAD;
+
+    while(nextEventIdx<events.length){
+      const ev=events[nextEventIdx];
+      const t=ev.beat*secPerBeat;
+      if(t>horizon)break;
+      const when=startCtx+t;
+      if(when>=ctx.currentTime-0.02){
+        const dur=ev.durBeats*secPerBeat;
+        const notes=(ev.midiNotes||[]).filter(Number.isFinite).slice(0,4);
+        for(const m of notes)playNote(m,Math.max(when,ctx.currentTime),dur,ev.isDrum);
+      }
+      nextEventIdx++;
+    }
+
     const ratio=Math.min(1,elapsed/totalSec);
     $("progress").style.width=(ratio*100).toFixed(1)+"%";
     $("clockReadout").textContent=`${clock(elapsed)} / ${clock(totalSec)}`;

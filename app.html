@@ -39,7 +39,7 @@ header h2{font-size:clamp(18px,4vw,24px)}
 .stat b{display:block;font-size:clamp(20px,4.5vw,28px)}
 #drop{display:grid;gap:8px;text-align:center;border:2px dashed rgba(150,120,255,.5);cursor:pointer;padding:clamp(20px,5vw,32px) 16px;transition:transform .2s,border-color .2s}
 #drop:hover,#drop.over{border-color:#4fd1ff;transform:scale(1.01)}
-.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;align-items:end}
 .row2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .row3{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
 .stack{display:grid;gap:10px}
@@ -107,6 +107,17 @@ nav button.on{color:#0d0d18;background:var(--grad);background-size:300% 100%}
         <label>BPM (Tempo)
           <input type="number" id="bpm" min="30" max="320" step="1" value="120" placeholder="BPM">
         </label>
+        <label>Speed
+          <select id="speed">
+            <option value="0.5">0.5x (Half)</option>
+            <option value="0.65">0.65x</option>
+            <option value="0.75">0.75x</option>
+            <option value="0.85">0.85x</option>
+            <option value="1" selected>1.0x (Normal)</option>
+            <option value="1.25">1.25x</option>
+            <option value="1.5">1.5x</option>
+          </select>
+        </label>
         <label>Transpose (semitones)
           <select id="transpose"></select>
         </label>
@@ -162,20 +173,32 @@ function clampBpm(val,fallback=120){
   return Math.min(320,Math.max(30,Math.round(n)));
 }
 
+function getSpeedMult(){
+  const s=parseFloat($("speed")?.value);
+  return Number.isFinite(s)&&s>0?s:1;
+}
+
+function getEffectiveBpm(){
+  const base=clampBpm($("bpm")?.value,current?.bpm||120);
+  return base*getSpeedMult();
+}
+
 function parseMidi(d, keepDrums){
   let pos=0;
   const byte=()=>{if(pos>=d.length)throw Error("the file is cut off");return d[pos++]};
   const num=n=>{let v=0;while(n--)v=v*256+byte();return v};
   const varlen=()=>{let v=0,b;do{b=byte();v=v*128+b%128}while(b>=128);return v};
   if(String.fromCharCode(...d.slice(0,4))!=="MThd")throw Error("this is not a MIDI file");
-  pos=4;const headerLength=num(4);num(4);const division=num(2);
+  pos=4;const headerLength=num(4);const format=num(2);const tracks=num(2);const division=num(2);
   if(!(division>0&&division<32768))throw Error("unsupported MIDI timing");
   pos=8+headerLength;
   const notes=[],tempos=[];
-  while(pos+8<=d.length){
+  let trackIdx=0;
+  while(pos+8<=d.length&&trackIdx<tracks){
     const id=String.fromCharCode(...d.slice(pos,pos+4));pos+=4;
     const length=num(4),finish=pos+length;
     if(id==="MTrk"){
+      trackIdx++;
       let tick=0,status=0;
       while(pos<finish&&pos<d.length){
         tick+=varlen();
@@ -207,7 +230,7 @@ function parseMidi(d, keepDrums){
     if(!c||time-c.time>0.03){c={time,pitches:new Set(),isDrum:n.channel===9};rawChords.push(c)}
     c.pitches.add(n.pitch);
   }
-  return{detectedBpm,rawChords};
+  return{detectedBpm,rawChords,format,tempoCount:tempos.length};
 }
 
 function buildFromParsed(parsed, transpose, targetBpm){
@@ -237,7 +260,7 @@ function buildFromParsed(parsed, transpose, targetBpm){
     events.push({beat:curBeat,durBeats:Math.min(restBeats,1.5),midiNotes:c.midiNotes,keys:[...c.keys],isDrum:c.isDrum});
     curBeat+=restBeats;
   });
-  const totalSeconds=curBeat*60/bpm;
+  const totalSeconds=curBeat*60/getEffectiveBpm();
   return{text:lines.join("\n"),bpm,transpose,count:chords.length,seconds:totalSeconds,events,totalBeats:curBeat};
 }
 
@@ -268,7 +291,7 @@ function parseScriptToEvents(text){
     }
   }
   if(!events.length)throw Error("no playable notes in script");
-  return{text,bpm,transpose,count:events.length,seconds:curBeat*60/bpm,events,totalBeats:curBeat};
+  return{text,bpm,transpose,count:events.length,seconds:curBeat*60/getEffectiveBpm(),events,totalBeats:curBeat};
 }
 
 const $=id=>document.getElementById(id);
@@ -293,8 +316,9 @@ let samplesLoaded=false,loadingSamples=null;
 
 let audioCtx=null,masterBus=null;
 let playRaf=0,playing=false,nextEventIdx=0;
-let activeBpm=120,activeStartCtx=0,activeAnchorElapsed=0,activeAnchorPerf=0,activeTotalBeats=1;
+let activeEffectiveBpm=120,activeAnchorBeat=0,activeAnchorPerf=0,activeTotalBeats=1;
 const activeNodes=new Set();
+let pendingFlashTimers=[];
 
 async function ensureAudio(){
   const Ctx=window.AudioContext||window.webkitAudioContext;
@@ -364,6 +388,8 @@ function clearScheduledNodes(){
     try{n.disconnect()}catch(e){}
   }
   activeNodes.clear();
+  for(const t of pendingFlashTimers)clearTimeout(t);
+  pendingFlashTimers=[];
 }
 
 function playPianoNote(midi,when,dur){
@@ -470,29 +496,27 @@ function stopPreview(){
   clearScheduledNodes();
   $("playBtn").textContent="Preview audio";
   $("progress").style.width="0%";
-  if(current)$("clockReadout").textContent=`0:00 / ${clock(current.seconds)}`;
+  if(current)$("clockReadout").textContent=`0:00 / ${clock(current.totalBeats*60/getEffectiveBpm())}`;
   draw(0);
 }
 
-function getLiveElapsed(){
+function getLiveBeat(now=performance.now()){
   if(!playing)return 0;
-  return activeAnchorElapsed+(performance.now()-activeAnchorPerf)/1000;
+  return activeAnchorBeat+((now-activeAnchorPerf)/1000)*(activeEffectiveBpm/60);
 }
 
-function retempoPreview(newBpm){
+function retempoPreview(){
   if(!playing||!current||!current.events.length||!audioCtx)return;
-  const elapsed=getLiveElapsed();
-  const currentBeat=elapsed*(activeBpm/60);
+  const now=performance.now();
+  const currentBeat=getLiveBeat(now);
   clearScheduledNodes();
-  activeBpm=clampBpm(newBpm,activeBpm);
-  activeAnchorElapsed=currentBeat*(60/activeBpm);
-  activeAnchorPerf=performance.now();
-  activeStartCtx=audioCtx.currentTime+0.02;
+  activeEffectiveBpm=getEffectiveBpm();
+  activeAnchorBeat=currentBeat;
+  activeAnchorPerf=now;
   nextEventIdx=current.events.findIndex(ev=>ev.beat>=currentBeat);
   if(nextEventIdx<0)nextEventIdx=current.events.length;
-  current.bpm=activeBpm;
-  current.seconds=current.totalBeats*60/activeBpm;
-  $("summary").textContent=`${current.count} chords • ${current.bpm} BPM • ${clock(current.seconds)}`;
+  current.seconds=current.totalBeats*60/activeEffectiveBpm;
+  $("summary").textContent=`${current.count} chords • ${current.bpm} BPM (${getSpeedMult().toFixed(2).replace(/\.00$/,"")}x) • ${clock(current.seconds)}`;
 }
 
 async function togglePreview(){
@@ -515,28 +539,26 @@ async function togglePreview(){
   nextEventIdx=0;
   $("playBtn").textContent="Stop preview";
 
-  activeBpm=clampBpm($("bpm").value,current.bpm||120);
+  activeEffectiveBpm=getEffectiveBpm();
   activeTotalBeats=Math.max(0.1,current.totalBeats);
-  activeAnchorElapsed=0;
+  activeAnchorBeat=0;
   activeAnchorPerf=performance.now();
-  activeStartCtx=ctx.currentTime+0.05;
 
-  const LOOKAHEAD=0.25;
+  const LOOKAHEAD_SEC=0.25;
   const events=current.events;
 
   function tick(now){
     if(!playing)return;
-    const secPerBeat=60/activeBpm;
-    const totalSec=Math.max(0.1,activeTotalBeats*secPerBeat);
-    const elapsed=activeAnchorElapsed+(now-activeAnchorPerf)/1000;
-    const currentBeat=elapsed/secPerBeat;
-    const horizonBeat=currentBeat+LOOKAHEAD/secPerBeat;
+    const secPerBeat=60/activeEffectiveBpm;
+    const currentBeat=getLiveBeat(now);
+    const horizonBeat=currentBeat+LOOKAHEAD_SEC/secPerBeat;
 
     while(nextEventIdx<events.length){
       const ev=events[nextEventIdx];
       if(ev.beat>horizonBeat)break;
-      const beatDelta=ev.beat-currentBeat;
-      const when=Math.max(ctx.currentTime,activeStartCtx+(ev.beat*secPerBeat));
+      const beatDelta=Math.max(0,ev.beat-currentBeat);
+      const secDelta=beatDelta*secPerBeat;
+      const when=ctx.currentTime+secDelta;
       const dur=ev.durBeats*secPerBeat;
       const notes=(ev.midiNotes||[]).filter(Number.isFinite).slice(0,6);
       if(ev.isDrum){
@@ -544,18 +566,20 @@ async function togglePreview(){
       }else{
         for(const m of notes){
           playPianoNote(m,when,dur);
-          const delayMs=Math.max(0,beatDelta*secPerBeat*1000);
-          setTimeout(()=>flashKey(m,Math.min(320,dur*1000+120)),delayMs);
+          const tid=setTimeout(()=>flashKey(m,Math.min(320,dur*1000+120)),secDelta*1000);
+          pendingFlashTimers.push(tid);
         }
       }
       nextEventIdx++;
     }
 
-    const ratio=Math.min(1,elapsed/totalSec);
+    const ratio=Math.min(1,currentBeat/activeTotalBeats);
+    const elapsedSec=currentBeat*secPerBeat;
+    const totalSec=activeTotalBeats*secPerBeat;
     $("progress").style.width=(ratio*100).toFixed(1)+"%";
-    $("clockReadout").textContent=`${clock(elapsed)} / ${clock(totalSec)}`;
+    $("clockReadout").textContent=`${clock(elapsedSec)} / ${clock(totalSec)}`;
     draw(ratio);
-    if(elapsed>=totalSec){stopPreview();return}
+    if(currentBeat>=activeTotalBeats){stopPreview();return}
     playRaf=requestAnimationFrame(tick);
   }
   playRaf=requestAnimationFrame(tick);
@@ -563,15 +587,15 @@ async function togglePreview(){
 
 /* ---- navigation + library ---- */
 let songs=read("vp_songs",[]);
-let parsedMidi=null,current=null;
+let parsedMidi=null,current=null,lastMidiFile=null;
 
 function go(view){
   for(const v of["home","convert","library"])$(v).hidden=v!==view;
   document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.go===view));
   render();
   if(view==="convert"&&current){
-    const totalSec=Math.max(0.1,current.totalBeats*60/clampBpm($("bpm").value,current.bpm||120));
-    requestAnimationFrame(()=>draw(playing?Math.min(1,getLiveElapsed()/totalSec):0));
+    const ratio=playing?Math.min(1,getLiveBeat()/Math.max(0.1,current.totalBeats)):0;
+    requestAnimationFrame(()=>draw(ratio));
   }
   scrollTo(0,0);
 }
@@ -588,8 +612,10 @@ function loadSongIntoEditor(song){
     current={text:song.text,bpm:song.bpm||120,transpose:0,count:song.count||0,seconds:song.seconds||0,events:[],totalBeats:1};
   }
   parsedMidi=null;
+  lastMidiFile=null;
   $("name").value=song.name;
   $("bpm").value=current.bpm;
+  $("speed").value="1";
   $("transpose").value=String(current.transpose||0);
   syncResultUI();
   go("convert");
@@ -627,9 +653,13 @@ for(let i=12;i>=-12;i--)$("transpose").add(new Option(i>0?"+"+i:""+i,i,i===0,i==
 
 function syncResultUI(){
   if(!current)return;
+  const effSec=current.totalBeats*60/getEffectiveBpm();
+  current.seconds=effSec;
+  const mult=getSpeedMult();
+  const multLabel=mult===1?"":` (${mult.toFixed(2).replace(/\.00$/,"")}x)`;
   $("out").value=current.text;
-  $("summary").textContent=`${current.count} chords • ${current.bpm} BPM • ${clock(current.seconds)}`;
-  if(!playing)$("clockReadout").textContent=`0:00 / ${clock(current.seconds)}`;
+  $("summary").textContent=`${current.count} chords • ${current.bpm} BPM${multLabel} • ${clock(effSec)}`;
+  if(!playing)$("clockReadout").textContent=`0:00 / ${clock(effSec)}`;
   $("playBtn").disabled=!current.events.length;
   $("result").hidden=false;
   if(!playing)draw(0);
@@ -641,7 +671,8 @@ function rebuildFromControls(keepPlaying=false){
   const transposeChanged=current&&tr!==current.transpose;
 
   if(keepPlaying&&playing&&!transposeChanged){
-    retempoPreview(bpm);
+    current.bpm=bpm;
+    retempoPreview();
     $("out").value=current.text.replace(/^bpm\s*=\s*\d+/m,`bpm = ${bpm}`);
     return;
   }
@@ -657,21 +688,26 @@ function rebuildFromControls(keepPlaying=false){
       lines.push(`keypress("${k.length>1?"["+k+"]":k}", x, bpm)`);
       lines.push(`rest(${ev.durBeats.toFixed(3)}, bpm)`);
     }
-    current={...current,bpm,transpose:tr,seconds:current.totalBeats*60/bpm,text:lines.join("\n")};
+    current={...current,bpm,transpose:tr,seconds:current.totalBeats*60/getEffectiveBpm(),text:lines.join("\n")};
     syncResultUI();
   }
 }
 
 async function load(file){
   if(!file)return;
+  lastMidiFile=file;
   stopPreview();
   try{
     const bytes=new Uint8Array(await file.arrayBuffer());
     parsedMidi=parseMidi(bytes,$("drums").value==="1");
     $("bpm").value=parsedMidi.detectedBpm;
+    $("speed").value="1";
     $("name").value=file.name.replace(/\.midi?$/i,"")+".lua";
     current=buildFromParsed(parsedMidi,+$("transpose").value,parsedMidi.detectedBpm);
     syncResultUI();
+    if(parsedMidi.tempoCount>1){
+      toast(`Multi-tempo MIDI (${parsedMidi.tempoCount} changes) — use Speed or BPM to slow`);
+    }
   }catch(e){
     current=null;parsedMidi=null;$("result").hidden=true;$("playBtn").disabled=true;
     toast("Could not convert: "+e.message);
@@ -706,8 +742,17 @@ function draw(playhead=0){
 window.addEventListener("resize",()=>{if(!$("convert").hidden&&current)draw(0)});
 
 $("file").onchange=e=>{load(e.target.files[0]);e.target.value=""};
-$("drums").onchange=()=>{if(parsedMidi)load($("file").files[0])};
+$("drums").onchange=()=>{if(lastMidiFile)load(lastMidiFile)};
 $("transpose").onchange=()=>rebuildFromControls(false);
+$("speed").onchange=()=>{
+  if(!current||!current.events.length)return;
+  if(playing){
+    retempoPreview();
+    syncResultUI();
+  }else{
+    syncResultUI();
+  }
+};
 $("bpm").addEventListener("input",()=>{
   if(!current||!current.events.length)return;
   const raw=parseFloat($("bpm").value);
@@ -718,6 +763,7 @@ $("bpm").onchange=()=>rebuildFromControls(false);
 $("resetBpm").onclick=()=>{
   if(!parsedMidi)return toast("No MIDI loaded");
   $("bpm").value=parsedMidi.detectedBpm;
+  $("speed").value="1";
   rebuildFromControls(playing);
   toast(`Reset to ${parsedMidi.detectedBpm} BPM`);
 };

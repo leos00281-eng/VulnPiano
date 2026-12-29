@@ -16,8 +16,8 @@ const LOGIN = fs.readFileSync(path.join(__dirname, "login.html"), "utf8");
 const COOKIE = "__Host-vp";
 const SESSION_MS = 12 * 60 * 60 * 1000;
 const WINDOW_MS = 15 * 60 * 1000;
-const sessions = new Map(); // token -> expiry (a restart logs everyone out)
-const failures = new Map(); // ip -> { count, until }
+const sessions = new Map();
+const failures = new Map();
 let allFailures = { count: 0, until: 0 };
 
 const digest = (v) => crypto.createHash("sha256").update(v).digest();
@@ -27,7 +27,7 @@ function send(res, status, body, headers = {}) {
   res.writeHead(status, {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
-    "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https:; media-src https: blob:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     "Strict-Transport-Security": "max-age=31536000",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "same-origin",
@@ -56,7 +56,6 @@ function loggedIn(req) {
   return true;
 }
 
-// block cross-site form posts
 function sameOrigin(req) {
   const origin = req.headers.origin;
   if (!origin || origin === "null") return req.headers["sec-fetch-site"] !== "cross-site";

@@ -25,6 +25,7 @@ button:hover{filter:brightness(1.15);transform:translateY(-1px)}button:active{tr
 button:disabled{opacity:.35;cursor:default;transform:none}
 button.main{color:#0d0d18}
 button.ghost{background:rgba(255,255,255,.06)}
+button.on{background:linear-gradient(100deg,#9678ff,#4fd1ff);color:#0d0d18}
 label{display:grid;gap:5px;color:var(--muted);font-size:12.5px;min-width:0}
 .muted{color:var(--muted);font-size:13px}
 .eq{display:flex;gap:4px;align-items:flex-end;height:28px;justify-content:center}
@@ -40,7 +41,6 @@ header h2{font-size:clamp(18px,4vw,24px)}
 #drop{display:grid;gap:8px;text-align:center;border:2px dashed rgba(150,120,255,.5);cursor:pointer;padding:clamp(20px,5vw,32px) 16px;transition:transform .2s,border-color .2s}
 #drop:hover,#drop.over{border-color:#4fd1ff;transform:scale(1.01)}
 .controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;align-items:end}
-.row2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .row3{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
 .stack{display:grid;gap:10px}
 .roll-wrap{position:relative;width:100%;height:clamp(130px,24vw,190px);border-radius:12px;overflow:hidden;background:#10101e;border:1px solid var(--line)}
@@ -98,7 +98,7 @@ nav button.on{color:#0d0d18;background:var(--grad);background-size:300% 100%}
     <label class="card" id="drop">
       <div class="eq"><i class="grad"></i><i class="grad"></i><i class="grad"></i><i class="grad"></i><i class="grad"></i></div>
       <b style="color:var(--text)">Tap or drop a MIDI file</b>
-      <span>Parses locally • Real Salamander Grand Piano samples (Sustain On)</span>
+      <span>Parses locally • Real Salamander Grand Piano samples</span>
       <input type="file" id="file" accept=".mid,.midi,audio/midi" hidden>
     </label>
 
@@ -107,30 +107,23 @@ nav button.on{color:#0d0d18;background:var(--grad);background-size:300% 100%}
         <label>BPM (Tempo)
           <input type="number" id="bpm" min="30" max="320" step="1" value="120" placeholder="BPM">
         </label>
-        <label>Speed
-          <select id="speed">
-            <option value="0.5">0.5x (Half)</option>
-            <option value="0.65">0.65x</option>
-            <option value="0.75">0.75x</option>
-            <option value="0.85">0.85x</option>
-            <option value="1" selected>1.0x (Normal)</option>
-            <option value="1.25">1.25x</option>
-            <option value="1.5">1.5x</option>
-          </select>
-        </label>
         <label>Transpose (semitones)
           <select id="transpose"></select>
         </label>
         <label>Drums
           <select id="drums"><option value="0">Skip</option><option value="1">Keep</option></select>
         </label>
+        <label>Sustain pedal
+          <button class="on" id="sustainBtn" type="button" aria-pressed="true">Sustain: On</button>
+        </label>
       </div>
-      <div class="row2">
+      <div class="row3">
         <button class="ghost" id="resetBpm" type="button">Reset BPM</button>
+        <button class="ghost" id="testTone" type="button">Test Grand C4</button>
         <button class="main grad" id="playBtn" type="button" disabled>Preview audio</button>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-        <span class="badge" id="pianoStatus">Piano samples: tap Preview or any key to load</span>
+        <span class="badge" id="pianoStatus">Piano samples: tap "Test Grand C4" or Preview</span>
       </div>
       <div class="meter"><i id="progress"></i></div>
     </div>
@@ -167,38 +160,20 @@ nav button.on{color:#0d0d18;background:var(--grad);background-size:300% 100%}
 <script>
 const KEYS="1!2@34$5%6^78*9(0qQwWeErtTyYuiIoOpPasSdDfgGhHjJklLzZxcCvVbBnm";
 
-function clampBpm(val,fallback=120){
-  const n=parseFloat(val);
-  if(!Number.isFinite(n))return fallback;
-  return Math.min(320,Math.max(30,Math.round(n)));
-}
-
-function getSpeedMult(){
-  const s=parseFloat($("speed")?.value);
-  return Number.isFinite(s)&&s>0?s:1;
-}
-
-function getEffectiveBpm(){
-  const base=clampBpm($("bpm")?.value,current?.bpm||120);
-  return base*getSpeedMult();
-}
-
 function parseMidi(d, keepDrums){
   let pos=0;
   const byte=()=>{if(pos>=d.length)throw Error("the file is cut off");return d[pos++]};
   const num=n=>{let v=0;while(n--)v=v*256+byte();return v};
   const varlen=()=>{let v=0,b;do{b=byte();v=v*128+b%128}while(b>=128);return v};
   if(String.fromCharCode(...d.slice(0,4))!=="MThd")throw Error("this is not a MIDI file");
-  pos=4;const headerLength=num(4);const format=num(2);const tracks=num(2);const division=num(2);
+  pos=4;const headerLength=num(4);num(4);const division=num(2);
   if(!(division>0&&division<32768))throw Error("unsupported MIDI timing");
   pos=8+headerLength;
   const notes=[],tempos=[];
-  let trackIdx=0;
-  while(pos+8<=d.length&&trackIdx<tracks){
+  while(pos+8<=d.length){
     const id=String.fromCharCode(...d.slice(pos,pos+4));pos+=4;
     const length=num(4),finish=pos+length;
     if(id==="MTrk"){
-      trackIdx++;
       let tick=0,status=0;
       while(pos<finish&&pos<d.length){
         tick+=varlen();
@@ -222,7 +197,7 @@ function parseMidi(d, keepDrums){
     while(ti<tempos.length&&tempos[ti].tick<=tick){const t=tempos[ti++];lastTime+=(t.tick-lastTick)*tempo/division/1e6;lastTick=t.tick;tempo=t.value}
     return lastTime+(tick-lastTick)*tempo/division/1e6;
   };
-  const detectedBpm=clampBpm(6e7/(tempos[0]&&tempos[0].value||500000),120);
+  const detectedBpm=Math.min(320,Math.max(30,Math.round(6e7/(tempos[0]&&tempos[0].value||500000))));
   const rawChords=[];
   for(const n of notes){
     const time=seconds(n.tick);
@@ -230,11 +205,12 @@ function parseMidi(d, keepDrums){
     if(!c||time-c.time>0.03){c={time,pitches:new Set(),isDrum:n.channel===9};rawChords.push(c)}
     c.pitches.add(n.pitch);
   }
-  return{detectedBpm,rawChords,format,tempoCount:tempos.length};
+  return{detectedBpm,rawChords};
 }
 
 function buildFromParsed(parsed, transpose, targetBpm){
-  const bpm=clampBpm(targetBpm,parsed.detectedBpm||120);
+  const bpm=Math.min(320,Math.max(30,Math.round(+targetBpm||parsed.detectedBpm||120)));
+  const baseBpm=parsed.detectedBpm||bpm;
   const chords=parsed.rawChords.map(rc=>{
     const keys=new Set(),midiNotes=[];
     for(const pitch of rc.pitches){
@@ -247,7 +223,7 @@ function buildFromParsed(parsed, transpose, targetBpm){
     return{time:rc.time,keys,midiNotes,isDrum:rc.isDrum};
   });
   const baseTime=chords[0].time;
-  const beat=t=>(t-baseTime)*bpm/60;
+  const beat=t=>(t-baseTime)*baseBpm/60;
   const lines=["bpm = "+bpm,"transpose = "+transpose,"-- converted from MIDI by VulnPiano",""];
   const events=[];
   let curBeat=0;
@@ -260,14 +236,14 @@ function buildFromParsed(parsed, transpose, targetBpm){
     events.push({beat:curBeat,durBeats:Math.min(restBeats,1.5),midiNotes:c.midiNotes,keys:[...c.keys],isDrum:c.isDrum});
     curBeat+=restBeats;
   });
-  const totalSeconds=curBeat*60/getEffectiveBpm();
+  const totalSeconds=curBeat*60/bpm;
   return{text:lines.join("\n"),bpm,transpose,count:chords.length,seconds:totalSeconds,events,totalBeats:curBeat};
 }
 
 function parseScriptToEvents(text){
   const bpmMatch=text.match(/^bpm\s*=\s*(\d+(?:\.\d+)?)/m);
   const trMatch=text.match(/^transpose\s*=\s*(-?\d+)/m);
-  const bpm=bpmMatch?clampBpm(bpmMatch[1],120):120;
+  const bpm=bpmMatch?Math.min(320,Math.max(30,Math.round(+bpmMatch[1]))):120;
   const transpose=trMatch?+trMatch[1]:0;
   const events=[];
   let curBeat=0,pendingKeys=null;
@@ -291,7 +267,7 @@ function parseScriptToEvents(text){
     }
   }
   if(!events.length)throw Error("no playable notes in script");
-  return{text,bpm,transpose,count:events.length,seconds:curBeat*60/getEffectiveBpm(),events,totalBeats:curBeat};
+  return{text,bpm,transpose,count:events.length,seconds:curBeat*60/bpm,events,totalBeats:curBeat};
 }
 
 const $=id=>document.getElementById(id);
@@ -300,7 +276,7 @@ const write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}ca
 let toastTimer;
 function toast(t){$("toast").textContent=t;$("toast").classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>$("toast").classList.remove("show"),2400)}
 
-/* ---- real acoustic piano sampler (Salamander Grand Piano, sustain always on) ---- */
+/* ---- real acoustic piano sampler (Salamander Grand Piano MP3s) ---- */
 const SAMPLE_BASE="https://tonejs.github.io/audio/salamander/";
 const SAMPLE_NOTES=[
   [21,"A0.mp3"],[24,"C1.mp3"],[27,"Ds1.mp3"],[30,"Fs1.mp3"],
@@ -313,12 +289,10 @@ const SAMPLE_NOTES=[
 ];
 const sampleBuffers=new Map();
 let samplesLoaded=false,loadingSamples=null;
+let sustainEnabled=true;
 
 let audioCtx=null,masterBus=null;
-let playRaf=0,playing=false,nextEventIdx=0;
-let activeEffectiveBpm=120,activeAnchorBeat=0,activeAnchorPerf=0,activeTotalBeats=1;
-const activeNodes=new Set();
-let pendingFlashTimers=[];
+let playRaf=0,playStart=0,playing=false,nextEventIdx=0;
 
 async function ensureAudio(){
   const Ctx=window.AudioContext||window.webkitAudioContext;
@@ -330,7 +304,7 @@ async function ensureAudio(){
     comp.knee.value=18;
     comp.ratio.value=3.5;
     masterBus=audioCtx.createGain();
-    masterBus.gain.value=0.92;
+    masterBus.gain.value=0.9;
     masterBus.connect(comp);
     comp.connect(audioCtx.destination);
   }
@@ -359,8 +333,8 @@ async function loadGrandPiano(){
     }));
     samplesLoaded=sampleBuffers.size>0;
     $("pianoStatus").textContent=samplesLoaded
-      ? `Real Grand Piano ready (${sampleBuffers.size} keys • Sustain On)`
-      : "Sample CDN unreachable — using fallback synth (Sustain On)";
+      ? `Real Grand Piano ready (${sampleBuffers.size} keys loaded)`
+      : "Could not reach piano sample CDN — using fallback synth";
     loadingSamples=null;
     return samplesLoaded;
   })();
@@ -377,27 +351,14 @@ function getNearestSample(midi){
   return{buffer:sampleBuffers.get(bestMidi),semitones:midi-bestMidi};
 }
 
-function trackNode(node){
-  activeNodes.add(node);
-  return node;
-}
-
-function clearScheduledNodes(){
-  for(const n of activeNodes){
-    try{n.stop(0)}catch(e){}
-    try{n.disconnect()}catch(e){}
-  }
-  activeNodes.clear();
-  for(const t of pendingFlashTimers)clearTimeout(t);
-  pendingFlashTimers=[];
-}
-
 function playPianoNote(midi,when,dur){
   if(!audioCtx||!masterBus||!Number.isFinite(midi))return;
   const clamped=Math.max(21,Math.min(108,Math.round(midi)));
   const hit=getNearestSample(clamped);
   const maxSampleDur=hit?.buffer?.duration||4.5;
-  const len=Math.min(maxSampleDur,Math.max(dur+1.6,2.2));
+  const len=sustainEnabled
+    ? Math.min(maxSampleDur,Math.max(dur+1.6,2.2))
+    : Math.max(0.16,Math.min(dur*0.75,0.55));
 
   if(hit){
     const src=audioCtx.createBufferSource();
@@ -407,11 +368,10 @@ function playPianoNote(midi,when,dur){
     const holdAt=Math.max(0.03,Math.min(len*0.45,dur+0.2));
     g.gain.setValueAtTime(0.001,when);
     g.gain.linearRampToValueAtTime(0.95,when+0.004);
-    g.gain.setValueAtTime(0.88,when+holdAt);
+    g.gain.setValueAtTime(sustainEnabled?0.88:0.72,when+holdAt);
     g.gain.exponentialRampToValueAtTime(0.0001,when+len);
     src.connect(g).connect(masterBus);
-    trackNode(src);
-    src.onended=()=>{activeNodes.delete(src);try{src.disconnect();g.disconnect()}catch(e){}};
+    src.onended=()=>{src.disconnect();g.disconnect()};
     src.start(when);
     src.stop(when+len+0.05);
     return;
@@ -425,8 +385,7 @@ function playPianoNote(midi,when,dur){
   g.gain.linearRampToValueAtTime(0.18,when+0.01);
   g.gain.exponentialRampToValueAtTime(0.0001,when+len);
   osc.connect(g).connect(masterBus);
-  trackNode(osc);
-  osc.onended=()=>{activeNodes.delete(osc);try{osc.disconnect();g.disconnect()}catch(e){}};
+  osc.onended=()=>{osc.disconnect();g.disconnect()};
   osc.start(when);
   osc.stop(when+len+0.02);
 }
@@ -441,8 +400,7 @@ function playDrumHit(when){
   g.gain.setValueAtTime(0.28,when);
   g.gain.exponentialRampToValueAtTime(0.001,when+0.14);
   osc.connect(g).connect(masterBus);
-  trackNode(osc);
-  osc.onended=()=>{activeNodes.delete(osc);try{osc.disconnect();g.disconnect()}catch(e){}};
+  osc.onended=()=>{osc.disconnect();g.disconnect()};
   osc.start(when);
   osc.stop(when+0.16);
 }
@@ -459,8 +417,8 @@ const keyEls=new Map();
   const tapNote=async m=>{
     const ctx=await ensureAudio();
     await loadGrandPiano();
-    playPianoNote(m,ctx.currentTime,1.4);
-    flashKey(m,380);
+    playPianoNote(m,ctx.currentTime,sustainEnabled?1.4:0.35);
+    flashKey(m,sustainEnabled?380:160);
   };
   for(const m of whites){
     const el=document.createElement("div");
@@ -490,33 +448,37 @@ function flashKey(midi,ms=160){
   el._t=setTimeout(()=>el.classList.remove("active"),ms);
 }
 
+function setSustain(next){
+  sustainEnabled=Boolean(next);
+  const btn=$("sustainBtn");
+  btn.classList.toggle("on",sustainEnabled);
+  btn.setAttribute("aria-pressed",String(sustainEnabled));
+  btn.textContent=sustainEnabled?"Sustain: On":"Sustain: Off";
+  toast(sustainEnabled?"Sustain pedal On":"Sustain pedal Off");
+}
+
+async function testBeep(){
+  try{
+    $("testTone").disabled=true;
+    const ctx=await ensureAudio();
+    const ok=await loadGrandPiano();
+    playPianoNote(60,ctx.currentTime+0.02,sustainEnabled?1.8:0.35);
+    flashKey(60,sustainEnabled?550:180);
+    toast(ok?"Real Grand Piano C4":"Using fallback synth C4");
+  }catch(e){
+    toast("Audio error: "+e.message);
+  }finally{
+    $("testTone").disabled=false;
+    $("testTone").textContent="Test Grand C4";
+  }
+}
+
 function stopPreview(){
   playing=false;
   cancelAnimationFrame(playRaf);
-  clearScheduledNodes();
   $("playBtn").textContent="Preview audio";
   $("progress").style.width="0%";
-  if(current)$("clockReadout").textContent=`0:00 / ${clock(current.totalBeats*60/getEffectiveBpm())}`;
   draw(0);
-}
-
-function getLiveBeat(now=performance.now()){
-  if(!playing)return 0;
-  return activeAnchorBeat+((now-activeAnchorPerf)/1000)*(activeEffectiveBpm/60);
-}
-
-function retempoPreview(){
-  if(!playing||!current||!current.events.length||!audioCtx)return;
-  const now=performance.now();
-  const currentBeat=getLiveBeat(now);
-  clearScheduledNodes();
-  activeEffectiveBpm=getEffectiveBpm();
-  activeAnchorBeat=currentBeat;
-  activeAnchorPerf=now;
-  nextEventIdx=current.events.findIndex(ev=>ev.beat>=currentBeat);
-  if(nextEventIdx<0)nextEventIdx=current.events.length;
-  current.seconds=current.totalBeats*60/activeEffectiveBpm;
-  $("summary").textContent=`${current.count} chords • ${current.bpm} BPM (${getSpeedMult().toFixed(2).replace(/\.00$/,"")}x) • ${clock(current.seconds)}`;
 }
 
 async function togglePreview(){
@@ -539,47 +501,46 @@ async function togglePreview(){
   nextEventIdx=0;
   $("playBtn").textContent="Stop preview";
 
-  activeEffectiveBpm=getEffectiveBpm();
-  activeTotalBeats=Math.max(0.1,current.totalBeats);
-  activeAnchorBeat=0;
-  activeAnchorPerf=performance.now();
+  const bpm=Math.min(320,Math.max(30,+$("bpm").value||current.bpm||120));
+  const secPerBeat=60/bpm;
+  const totalSec=Math.max(0.1,current.totalBeats*secPerBeat);
+  const startCtx=ctx.currentTime+0.05;
+  playStart=performance.now();
 
-  const LOOKAHEAD_SEC=0.25;
+  const LOOKAHEAD=0.25;
   const events=current.events;
 
   function tick(now){
     if(!playing)return;
-    const secPerBeat=60/activeEffectiveBpm;
-    const currentBeat=getLiveBeat(now);
-    const horizonBeat=currentBeat+LOOKAHEAD_SEC/secPerBeat;
+    const elapsed=(now-playStart)/1000;
+    const horizon=elapsed+LOOKAHEAD;
 
     while(nextEventIdx<events.length){
       const ev=events[nextEventIdx];
-      if(ev.beat>horizonBeat)break;
-      const beatDelta=Math.max(0,ev.beat-currentBeat);
-      const secDelta=beatDelta*secPerBeat;
-      const when=ctx.currentTime+secDelta;
-      const dur=ev.durBeats*secPerBeat;
-      const notes=(ev.midiNotes||[]).filter(Number.isFinite).slice(0,6);
-      if(ev.isDrum){
-        playDrumHit(when);
-      }else{
-        for(const m of notes){
-          playPianoNote(m,when,dur);
-          const tid=setTimeout(()=>flashKey(m,Math.min(320,dur*1000+120)),secDelta*1000);
-          pendingFlashTimers.push(tid);
+      const t=ev.beat*secPerBeat;
+      if(t>horizon)break;
+      const when=startCtx+t;
+      if(when>=ctx.currentTime-0.02){
+        const dur=ev.durBeats*secPerBeat;
+        const notes=(ev.midiNotes||[]).filter(Number.isFinite).slice(0,6);
+        if(ev.isDrum){
+          playDrumHit(Math.max(when,ctx.currentTime));
+        }else{
+          for(const m of notes){
+            playPianoNote(m,Math.max(when,ctx.currentTime),dur);
+            const delayMs=Math.max(0,(when-ctx.currentTime)*1000);
+            setTimeout(()=>flashKey(m,Math.min(320,dur*1000+120)),delayMs);
+          }
         }
       }
       nextEventIdx++;
     }
 
-    const ratio=Math.min(1,currentBeat/activeTotalBeats);
-    const elapsedSec=currentBeat*secPerBeat;
-    const totalSec=activeTotalBeats*secPerBeat;
+    const ratio=Math.min(1,elapsed/totalSec);
     $("progress").style.width=(ratio*100).toFixed(1)+"%";
-    $("clockReadout").textContent=`${clock(elapsedSec)} / ${clock(totalSec)}`;
+    $("clockReadout").textContent=`${clock(elapsed)} / ${clock(totalSec)}`;
     draw(ratio);
-    if(currentBeat>=activeTotalBeats){stopPreview();return}
+    if(elapsed>=totalSec){stopPreview();return}
     playRaf=requestAnimationFrame(tick);
   }
   playRaf=requestAnimationFrame(tick);
@@ -587,16 +548,13 @@ async function togglePreview(){
 
 /* ---- navigation + library ---- */
 let songs=read("vp_songs",[]);
-let parsedMidi=null,current=null,lastMidiFile=null;
+let parsedMidi=null,current=null;
 
 function go(view){
   for(const v of["home","convert","library"])$(v).hidden=v!==view;
   document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.go===view));
   render();
-  if(view==="convert"&&current){
-    const ratio=playing?Math.min(1,getLiveBeat()/Math.max(0.1,current.totalBeats)):0;
-    requestAnimationFrame(()=>draw(ratio));
-  }
+  if(view==="convert"&&current)requestAnimationFrame(()=>draw(playing?Math.min(1,(performance.now()-playStart)/1000/current.seconds):0));
   scrollTo(0,0);
 }
 document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
@@ -612,10 +570,8 @@ function loadSongIntoEditor(song){
     current={text:song.text,bpm:song.bpm||120,transpose:0,count:song.count||0,seconds:song.seconds||0,events:[],totalBeats:1};
   }
   parsedMidi=null;
-  lastMidiFile=null;
   $("name").value=song.name;
   $("bpm").value=current.bpm;
-  $("speed").value="1";
   $("transpose").value=String(current.transpose||0);
   syncResultUI();
   go("convert");
@@ -653,31 +609,18 @@ for(let i=12;i>=-12;i--)$("transpose").add(new Option(i>0?"+"+i:""+i,i,i===0,i==
 
 function syncResultUI(){
   if(!current)return;
-  const effSec=current.totalBeats*60/getEffectiveBpm();
-  current.seconds=effSec;
-  const mult=getSpeedMult();
-  const multLabel=mult===1?"":` (${mult.toFixed(2).replace(/\.00$/,"")}x)`;
   $("out").value=current.text;
-  $("summary").textContent=`${current.count} chords • ${current.bpm} BPM${multLabel} • ${clock(effSec)}`;
-  if(!playing)$("clockReadout").textContent=`0:00 / ${clock(effSec)}`;
+  $("summary").textContent=`${current.count} chords • ${current.bpm} BPM • ${clock(current.seconds)}`;
+  $("clockReadout").textContent=`0:00 / ${clock(current.seconds)}`;
   $("playBtn").disabled=!current.events.length;
   $("result").hidden=false;
-  if(!playing)draw(0);
+  draw(0);
 }
 
-function rebuildFromControls(keepPlaying=false){
-  const bpm=clampBpm($("bpm").value,current?.bpm||120);
-  const tr=+$("transpose").value||0;
-  const transposeChanged=current&&tr!==current.transpose;
-
-  if(keepPlaying&&playing&&!transposeChanged){
-    current.bpm=bpm;
-    retempoPreview();
-    $("out").value=current.text.replace(/^bpm\s*=\s*\d+/m,`bpm = ${bpm}`);
-    return;
-  }
-
+function rebuildFromControls(){
   stopPreview();
+  const bpm=Math.min(320,Math.max(30,+$("bpm").value||120));
+  const tr=+$("transpose").value||0;
   if(parsedMidi){
     current=buildFromParsed(parsedMidi,tr,bpm);
     syncResultUI();
@@ -688,26 +631,21 @@ function rebuildFromControls(keepPlaying=false){
       lines.push(`keypress("${k.length>1?"["+k+"]":k}", x, bpm)`);
       lines.push(`rest(${ev.durBeats.toFixed(3)}, bpm)`);
     }
-    current={...current,bpm,transpose:tr,seconds:current.totalBeats*60/getEffectiveBpm(),text:lines.join("\n")};
+    current={...current,bpm,transpose:tr,seconds:current.totalBeats*60/bpm,text:lines.join("\n")};
     syncResultUI();
   }
 }
 
 async function load(file){
   if(!file)return;
-  lastMidiFile=file;
   stopPreview();
   try{
     const bytes=new Uint8Array(await file.arrayBuffer());
     parsedMidi=parseMidi(bytes,$("drums").value==="1");
     $("bpm").value=parsedMidi.detectedBpm;
-    $("speed").value="1";
     $("name").value=file.name.replace(/\.midi?$/i,"")+".lua";
     current=buildFromParsed(parsedMidi,+$("transpose").value,parsedMidi.detectedBpm);
     syncResultUI();
-    if(parsedMidi.tempoCount>1){
-      toast(`Multi-tempo MIDI (${parsedMidi.tempoCount} changes) — use Speed or BPM to slow`);
-    }
   }catch(e){
     current=null;parsedMidi=null;$("result").hidden=true;$("playBtn").disabled=true;
     toast("Could not convert: "+e.message);
@@ -742,31 +680,16 @@ function draw(playhead=0){
 window.addEventListener("resize",()=>{if(!$("convert").hidden&&current)draw(0)});
 
 $("file").onchange=e=>{load(e.target.files[0]);e.target.value=""};
-$("drums").onchange=()=>{if(lastMidiFile)load(lastMidiFile)};
-$("transpose").onchange=()=>rebuildFromControls(false);
-$("speed").onchange=()=>{
-  if(!current||!current.events.length)return;
-  if(playing){
-    retempoPreview();
-    syncResultUI();
-  }else{
-    syncResultUI();
-  }
-};
-$("bpm").addEventListener("input",()=>{
-  if(!current||!current.events.length)return;
-  const raw=parseFloat($("bpm").value);
-  if(!Number.isFinite(raw)||raw<30||raw>320)return;
-  rebuildFromControls(true);
-});
-$("bpm").onchange=()=>rebuildFromControls(false);
+$("drums").onchange=()=>{if(parsedMidi)toast("Tip: re-drop the MIDI file to toggle drum tracks")};
+$("transpose").onchange=$("bpm").onchange=rebuildFromControls;
+$("sustainBtn").onclick=()=>setSustain(!sustainEnabled);
 $("resetBpm").onclick=()=>{
   if(!parsedMidi)return toast("No MIDI loaded");
   $("bpm").value=parsedMidi.detectedBpm;
-  $("speed").value="1";
-  rebuildFromControls(playing);
+  rebuildFromControls();
   toast(`Reset to ${parsedMidi.detectedBpm} BPM`);
 };
+$("testTone").onclick=testBeep;
 $("playBtn").onclick=togglePreview;
 
 const drop=$("drop");
